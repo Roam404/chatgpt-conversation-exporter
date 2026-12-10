@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatGPT Conversation Exporter</title>
+<style>
+  body { width: 270px; margin: 0; padding: 16px; background: #f7f9fc; color: #172033; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { margin: 0 0 12px; font-size: 15px; }
+  button { width: 100%; border: 0; border-radius: 7px; padding: 9px; background: #145d55; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #145d55; outline-offset: 3px; }
+  button:disabled { opacity: .65; cursor: default; }
+  p { margin: 10px 0 0; color: #475569; overflow-wrap: anywhere; }
+  p[data-error] { color: #9b2222; }
+</style>
+<h1>ChatGPT Conversation Exporter</h1>
+<button type="button" id="export">导出 HTML</button>
+<p id="status" role="status">保存当前对话。打开导出的 HTML 后，可以用浏览器打印。</p>
+<script src="popup.js"></script>
+</html>

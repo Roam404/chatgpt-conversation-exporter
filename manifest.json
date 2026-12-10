@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "ChatGPT Conversation Exporter",
+  "version": "1.0.0",
+  "description": "将当前 ChatGPT 对话保存为可离线阅读和打印的 HTML。",
+  "permissions": ["activeTab", "scripting", "pageCapture"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "ChatGPT Conversation Exporter",
+    "default_popup": "popup.html"
+  }
+}
