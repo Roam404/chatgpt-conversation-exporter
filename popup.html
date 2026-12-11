@@ -9,11 +9,13 @@
   button { width: 100%; border: 0; border-radius: 7px; padding: 9px; background: #145d55; color: white; font: inherit; font-weight: 600; cursor: pointer; }
   button:focus-visible { outline: 2px solid #145d55; outline-offset: 3px; }
   button:disabled { opacity: .65; cursor: default; }
+  button + button { margin-top: 8px; }
   p { margin: 10px 0 0; color: #475569; overflow-wrap: anywhere; }
   p[data-error] { color: #9b2222; }
 </style>
 <h1>ChatGPT Conversation Exporter</h1>
 <button type="button" id="export">导出 HTML</button>
-<p id="status" role="status">保存当前对话。打开导出的 HTML 后，可以用浏览器打印。</p>
+<button type="button" id="export-markdown">导出 Markdown</button>
+<p id="status" role="status">HTML 可离线阅读和打印，Markdown 可用于笔记和编辑。</p>
 <script src="popup.js"></script>
 </html>

@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 DRAFTS = ROOT / "drafts"
-SCRIPTS = ["extract.js", "scope.js", "print-theme.js", "fonts.js", "archive.js", "snapshot.js", "export.js"]
+SCRIPTS = ["extract.js", "scope.js", "print-theme.js", "fonts.js", "archive.js", "snapshot.js", "markdown.js", "export.js"]
 
 
 def legacy_turn(index, role, content):
@@ -57,6 +57,15 @@ def save_html(page, path, count, transform=lambda archive: archive, before_captu
     with page.expect_download() as download:
         result = export_page(page, transform, before_capture)
         assert result["ok"] and result["count"] == count, result
+    download.value.save_as(path)
+    return result
+
+
+def save_markdown(page, path, count):
+    with page.expect_download() as download:
+        result = page.evaluate("ChatGPTConversationExporter.run(location.href, 'md')")
+        assert result["ok"] and result["count"] == count, result
+    assert download.value.suggested_filename.endswith(".md")
     download.value.save_as(path)
     return result
 
@@ -310,9 +319,14 @@ def virtual_history(browser, temp):
     assert named_batches[0] == named_batches[1]
     assert page.evaluate("window.scanCount") == 1
     assert page.evaluate("document.getElementById('scroll').scrollTop") == 0
+    markdown = temp / "virtual.md"
+    save_markdown(page, markdown, 42)
+    assert page.evaluate("window.scanCount") == 2
+    expected = [f"Visible message turn-{i}" for i in range(42)]
+    lines = markdown.read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith("Visible message turn-")] == expected
     page.context.set_offline(True)
     page.goto(path.as_uri())
-    expected = [f"Visible message turn-{i}" for i in range(42)]
     assert page.locator("article").all_text_contents() == expected
     assert page.locator("article").last.is_visible()
     with pymupdf.open(stream=page.pdf(format="A4"), filetype="pdf") as pdf:
@@ -321,7 +335,7 @@ def virtual_history(browser, temp):
                  if line.startswith("Visible message turn-")]
         assert lines == expected, lines
     page.close()
-    print("One scan captures all 42 clipped turns, retries a remount, and prints in order.", flush=True)
+    print("HTML, printed PDF, and Markdown all retain the same 42 virtualized turns.", flush=True)
 
 
 def scroll_recovery(browser, temp):
@@ -480,6 +494,58 @@ def archive_source(browser):
     page.close()
     print("The archive uses the live source URL and rejects actual navigation.", flush=True)
 
+
+def markdown_content(browser, temp):
+    image = "https://chatgpt.com/markdown-demo.svg"
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" /></svg>'
+    local_image = "data:image/svg+xml," + quote(svg)
+    markup = (
+        "<!doctype html><title>ChatGPT - Markdown 导出示例</title><main>" +
+        legacy_turn(1, "user", '<div style="white-space: pre-wrap">介绍一下 Markdown 导出。\n保留代码和公式。</div>') +
+        legacy_turn(2, "assistant", f"""
+        <div><h2>导出示例</h2>
+        <p><strong>加粗</strong>、<em>斜体</em>和<a href="/docs/page">参考链接</a>。</p>
+        <p>行内代码 <code>sum</code>，文本价格 $10。</p>
+        <p>行内公式 <span class="katex"><math><semantics><mi>x</mi>
+        <annotation encoding="application/x-tex">x^2</annotation></semantics></math>
+        <span aria-hidden="true">DUPLICATE_MATH</span></span>。</p>
+        <div class="katex-display"><math><semantics><mi>x</mi>
+        <annotation encoding="application/x-tex">a^2 + b^2 = c^2</annotation></semantics></math></div>
+        <blockquote><p>这是一段引用。</p></blockquote>
+        <ul><li>第一项<ol start="3"><li>嵌套列表</li></ol></li><li>第二项</li></ul>
+        <pre><code class="language-python">print("hello")
+```
+</code></pre>
+        <table><tr><th>项目</th><th>值</th></tr><tr><td>甲|乙</td><td>1</td></tr></table>
+        <p>无 TeX 源码的公式 <math><mfrac><mn>1</mn><mi>x</mi></mfrac></math>。</p>
+        <p><img src="{image}" alt="外链插图"></p>
+        <p><img src="{local_image}" alt="临时插图"></p>
+        <p><a href="javascript:void(0)">禁用的链接</a></p>
+        <button>UI_COPY</button><span hidden>HIDDEN_CONTENT</span>
+        </div>
+        """) + "</main>"
+    )
+    page = open_fixture(browser, markup, "markdown-content", {image: ("image/svg+xml", svg)})
+    page.evaluate("""() => { chrome.runtime.sendMessage = () => { throw new Error("Unexpected archive"); }; }""")
+    path = temp / "markdown-example.md"
+    result = save_markdown(page, path, 2)
+    for notice in ["没有可用的 LaTeX", "图片使用原链接", "图片仅保留说明"]:
+        assert notice in result["message"], result
+    text = path.read_text(encoding="utf-8")
+    for expected in [
+        "# Markdown 导出示例\n\n## 用户", "导出。\\\n保留代码和公式。", "## ChatGPT\n\n#### 导出示例",
+        "**加粗**、*斜体*和[参考链接](<https://chatgpt.com/docs/page>)。",
+        "`sum`", r"\$10", "$x^2$", "$$\na^2 + b^2 = c^2\n$$",
+        "> 这是一段引用。", "- 第一项\n\n  3. 嵌套列表\n- 第二项",
+        '````python\nprint("hello")\n```\n````',
+        "| 项目 | 值 |\n| --- | --- |\n| 甲\\|乙 | 1 |", "(1)/(x)",
+        f"![外链插图](<{image}>)", "（图片：临时插图）", "禁用的链接",
+    ]:
+        assert expected in text, (expected, text)
+    assert not any(value in text for value in ["DUPLICATE_MATH", "HIDDEN_CONTENT", "UI_COPY", "javascript:", "data:image"])
+    page.close()
+    print("Markdown retains code, equations, tables, nested lists, and safe image references.", flush=True)
+
 def errors(browser):
     turns = legacy_turn(1, "user", "First") + legacy_turn(3, "assistant", "Last")
     page = open_fixture(browser, "<main>" + turns + "</main>", "missing-turn")
@@ -525,6 +591,7 @@ if __name__ == "__main__":
         scroll_recovery(browser, Path(directory))
         lazy_image(browser, Path(directory))
         archive_source(browser)
+        markdown_content(browser, Path(directory))
         errors(browser)
         blank_reply(browser)
         browser.close()

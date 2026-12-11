@@ -29,20 +29,21 @@
     };
   }
 
-  function download(html, title) {
+  function download(content, title, format) {
     const stem = Array.from(title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").trim())
       .slice(0, 75).join("").replace(/[. ]+$/, "");
     const date = new Date();
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+    const type = format === "md" ? "text/markdown" : "text/html";
+    const url = URL.createObjectURL(new Blob([content], { type: type + ";charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `${stem || "ChatGPT"} - ${day}.html`;
+    anchor.download = `${stem || "ChatGPT"} - ${day}.${format}`;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  exporter.run = async function run(initialUrl) {
+  exporter.run = async function run(initialUrl, format = "html") {
     if (exporter.running) return { ok: false, message: "此页面已有导出任务正在运行。" };
     exporter.running = true;
     const progress = showProgress();
@@ -58,14 +59,18 @@
       checkPage();
       progress.set("正在检查历史消息…");
 
-      const { count, html, issues } = await exporter.snapshotConversation({
+      const markdown = format === "md";
+      const collect = markdown ? exporter.markdownConversation : exporter.snapshotConversation;
+      const result = await collect({
+        title,
         sourceUrl: source.href,
         checkPage,
-        progress: (total) => progress.set(`正在检查网页快照，已确认 ${total} 条消息…`),
+        progress: (total) => progress.set(`${markdown ? "正在整理 Markdown" : "正在检查网页快照"}，已确认 ${total} 条消息…`),
       });
       checkPage();
 
-      download(html, title);
+      const { count, issues } = result;
+      download(markdown ? result.markdown : result.html, title, markdown ? "md" : "html");
       const message = `已发起下载，共 ${count} 条消息。${issues ? "\n" + issues : ""}`;
       progress.finish(message);
       return { ok: true, message, count };

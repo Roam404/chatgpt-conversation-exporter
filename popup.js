@@ -1,12 +1,13 @@
 "use strict";
 
 const htmlButton = document.querySelector("#export");
+const markdownButton = document.querySelector("#export-markdown");
 const status = document.querySelector("#status");
 
-async function run() {
-  htmlButton.disabled = true;
+async function run(format) {
+  htmlButton.disabled = markdownButton.disabled = true;
   status.removeAttribute("data-error");
-  status.textContent = "正在检查历史消息并保存网页快照，请保持对话标签页在前台。";
+  status.textContent = "正在检查历史消息，请保持对话标签页在前台。";
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -15,14 +16,14 @@ async function run() {
     }
 
     const target = { tabId: tab.id };
-    await chrome.scripting.executeScript({
-      target,
-      files: ["extract.js", "scope.js", "print-theme.js", "fonts.js", "archive.js", "snapshot.js", "export.js"],
-    });
+    const files = format === "md"
+      ? ["extract.js", "markdown.js", "export.js"]
+      : ["extract.js", "scope.js", "print-theme.js", "fonts.js", "archive.js", "snapshot.js", "export.js"];
+    await chrome.scripting.executeScript({ target, files });
     const [{ result }] = await chrome.scripting.executeScript({
       target,
-      func: (url) => globalThis.ChatGPTConversationExporter.run(url),
-      args: [tab.url],
+      func: (url, format) => globalThis.ChatGPTConversationExporter.run(url, format),
+      args: [tab.url, format],
     });
 
     if (!result?.ok) throw new Error(result?.message || "未收到导出结果，请重试。");
@@ -31,8 +32,9 @@ async function run() {
     status.setAttribute("data-error", "");
     status.textContent = error.message;
   } finally {
-    htmlButton.disabled = false;
+    htmlButton.disabled = markdownButton.disabled = false;
   }
 }
 
-htmlButton.addEventListener("click", run);
+htmlButton.addEventListener("click", () => run("html"));
+markdownButton.addEventListener("click", () => run("md"));
