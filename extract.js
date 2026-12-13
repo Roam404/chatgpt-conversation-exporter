@@ -237,8 +237,46 @@
     return { pending, unmounted, entries };
   }
 
-  exporter.extract = async function extract({ checkPage, progress, visit }) {
-    const started = performance.now();
+  function parseRanges(value = "") {
+    if (!value.trim()) return [];
+    return value.split(/[,，]/).map((part) => {
+      const match = /^(\d+)(?:\s*[-–—]\s*(\d+))?$/.exec(part.trim());
+      const start = Number(match?.[1]);
+      const end = Number(match?.[2] ?? start);
+      if (!(start >= 1 && end >= start && Number.isSafeInteger(end))) {
+        throw new Error("请输入正整数轮次或连续范围，例如 1, 3-5。");
+      }
+      return { start, end };
+    });
+  }
+
+  // Assign rounds only after late prepends and virtualized batches have settled.
+  function selectMessages(order, records, ranges, answersOnly) {
+    let round = 0;
+    let count = 0;
+    const turns = [];
+    for (const { key } of order) {
+      const roles = records.get(key);
+      const rounds = [];
+      const keep = roles.map((role) => {
+        if (role === "user") round++;
+        rounds.push(round);
+        const selected = !ranges.length || ranges.some(({ start, end }) => start <= round && round <= end);
+        if (!selected || (answersOnly && role !== "assistant")) return false;
+        count++;
+        return true;
+      });
+      if (keep.some(Boolean)) turns.push({ key, roles, keep, rounds });
+    }
+    if (ranges.some(({ end }) => end > round)) throw new Error('当前对话只有 ' + round + ' 轮，请调整范围。');
+    if (!count) throw new Error("所选轮次没有可导出的回答。");
+    return { count, turns };
+  }
+
+  exporter.extract = async function extract({ checkPage, progress, visit, options = {} }) {
+    const ranges = parseRanges(options.rounds);
+    let lastProgress = performance.now();
+    const started = lastProgress;
     let thread;
     let slots;
     do {
@@ -315,10 +353,11 @@
       let lastAdvance;
       let recovery;
       let nextProgress = 0;
+      let furthest = -Infinity;
       while (true) {
         checkThread();
         slots = readSlots(thread);
-        if (performance.now() - started > 300000) throw new Error("检查长对话超时，未完成导出。");
+        if (performance.now() - lastProgress > 60000) throw new Error("超过一分钟未发现新消息或滚动进展，未生成文件。请等待页面稳定后重试。");
         const match = mergeSlots(slots, order, positions);
         if (match === "prepended") {
           if (previousOrders.length >= 3) throw new Error("较早历史持续插入，未能确认对话开头。请等待后重试。");
@@ -356,6 +395,7 @@
         }
         unmatchedSince = undefined;
         const viewport = scrollViewport(scroller);
+        const previousSize = records.size;
         const { pending, unmounted, entries } = readVisible(slots, thread, records, viewport);
         pendingSince = pending ? pendingSince ?? performance.now() : undefined;
         if (performance.now() > nextProgress) {
@@ -364,6 +404,10 @@
         }
 
         const { y, bottom } = scrollState(scroller, reversed);
+        if (records.size > previousSize || y > furthest) {
+          furthest = Math.max(furthest, y);
+          lastProgress = performance.now();
+        }
         if (pendingSince !== undefined) {
           if (performance.now() - pendingSince >= 5000) {
             const missing = unmounted ? `当前可见区域有 ${unmounted} 个对话轮次` : "当前可见区域有图片";
@@ -425,10 +469,8 @@
         throw new Error("检测到对话轮次编号有缺口。请先滚到对话顶部，等待加载后重新导出。");
       }
       if (records.get(order[0]?.key)?.[0] !== "user") throw new Error("无法确认对话开头的用户消息，请先加载较早历史后重试。");
-      return {
-        count: order.reduce((sum, { key }) => sum + records.get(key).length, 0),
-        turns: order.map(({ key }) => ({ key, roles: records.get(key) })),
-      };
+      progress([...records.values()].reduce((sum, roles) => sum + roles.length, 0));
+      return selectMessages(order, records, ranges, options.answersOnly);
     } finally {
       if (scroller.isConnected) {
         await pause(40);
