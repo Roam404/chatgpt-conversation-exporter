@@ -131,6 +131,10 @@
   }
 
   function listenForSnapshotPrint(applyTheme) {
+    const panel = document.querySelector("body > details[data-export-toc]");
+    panel?.addEventListener("click", (event) => {
+      if (event.target.closest("a")) panel.open = false;
+    });
     let theme;
     window.addEventListener("beforeprint", () => {
       theme ||= applyTheme(document);
@@ -144,7 +148,7 @@
   exporter.installSnapshotPrint = async function installSnapshotPrint(doc) {
     if (doc.querySelector("script[data-chatgpt-snapshot-print]")) return;
 
-    // The offline file may execute this exact print handler. No page script
+    // The offline file may execute this exact navigation and print handler. No page script
     // is copied into the snapshot or authorized by its security policy.
     const scriptText = `(${listenForSnapshotPrint.toString()})(${applyLightPrintTheme.toString()});`;
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scriptText));

@@ -5,9 +5,12 @@ const markdownButton = document.querySelector("#export-markdown");
 const status = document.querySelector("#status");
 
 async function run(format) {
-  htmlButton.disabled = markdownButton.disabled = true;
+  const rounds = document.querySelector("#rounds");
+  const answers = document.querySelector("#answers");
+  const options = { rounds: rounds.value, answersOnly: answers.checked };
+  rounds.disabled = answers.disabled = htmlButton.disabled = markdownButton.disabled = true;
   status.removeAttribute("data-error");
-  status.textContent = "正在检查历史消息，请保持对话标签页在前台。";
+  status.textContent = "请保持对话页在前台。关闭弹窗可查看进度或取消。";
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -22,8 +25,8 @@ async function run(format) {
     await chrome.scripting.executeScript({ target, files });
     const [{ result }] = await chrome.scripting.executeScript({
       target,
-      func: (url, format) => globalThis.ChatGPTConversationExporter.run(url, format),
-      args: [tab.url, format],
+      func: (url, format, options) => globalThis.ChatGPTConversationExporter.run(url, format, options),
+      args: [tab.url, format, options],
     });
 
     if (!result?.ok) throw new Error(result?.message || "未收到导出结果，请重试。");
@@ -32,7 +35,7 @@ async function run(format) {
     status.setAttribute("data-error", "");
     status.textContent = error.message;
   } finally {
-    htmlButton.disabled = markdownButton.disabled = false;
+    rounds.disabled = answers.disabled = htmlButton.disabled = markdownButton.disabled = false;
   }
 }
 

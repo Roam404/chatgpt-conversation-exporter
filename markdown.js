@@ -214,10 +214,10 @@
     return { content: content || "（无可转换的正文）", issues };
   }
 
-  exporter.markdownConversation = async function markdownConversation({ title, sourceUrl, checkPage, progress }) {
+  exporter.markdownConversation = async function markdownConversation({ title, sourceUrl, checkPage, progress, options }) {
     const converted = new Map();
     const { count, turns } = await exporter.extract({
-      checkPage, progress,
+      checkPage, progress, options,
       async visit(entries, resolveBatch, checkThread) {
         const batch = entries.filter(({ key, roles }) => converted.get(key)?.roles !== roles.join());
         if (!batch.length) return;
@@ -238,10 +238,10 @@
     });
     const notes = new Set();
     const parts = ["# " + escapeText(singleLine(title))];
-    for (const { key, roles } of turns) {
+    for (const { key, roles, keep } of turns) {
       const entry = converted.get(key);
       if (entry?.roles !== roles.join()) throw new Error("有消息未能完整转换为 Markdown，未生成文件。");
-      for (const { role, content, issues } of entry.messages) {
+      for (const { role, content, issues } of entry.messages.filter((_, index) => keep[index])) {
         parts.push((role === "user" ? "## 用户" : "## ChatGPT") + "\n\n" + content);
         for (const issue of issues) notes.add(issue);
       }

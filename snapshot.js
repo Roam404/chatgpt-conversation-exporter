@@ -113,7 +113,6 @@
         if (node.hasAttribute(messageMarker)) roles.unshift(node.getAttribute(messageMarker));
         return roles.join() !== sources.map(({ role }) => role).join();
       })) return null;
-      for (const message of snapshot.doc.querySelectorAll(messages)) message.removeAttribute(messageMarker);
       return snapshot;
     } finally {
       recorded?.restore();
@@ -141,7 +140,50 @@
     throw new Error("归档时当前批次的消息持续重载，未能完整保存对话。请等待页面稳定后重试。");
   }
 
-  async function combine(bundles, keys) {
+  function addContents(doc, targets, format) {
+    if (targets.size < 2) return;
+    const panel = doc.createElement("details");
+    panel.setAttribute("data-export-toc", "");
+    const summary = doc.createElement("summary");
+    summary.textContent = "目录 · " + targets.size + " 轮";
+    const nav = doc.createElement("nav");
+    nav.setAttribute("aria-label", "对话目录");
+    panel.append(summary, nav);
+    for (const [round, message] of targets) {
+      if (!message.id) {
+        let id = "export-round-" + round;
+        while (doc.getElementById(id)) id += "-";
+        message.id = id;
+      }
+      const link = doc.createElement("a");
+      link.setAttribute("href", "#" + encodeURIComponent(message.id));
+      link.textContent = "第 " + round + " 轮";
+      if (message.getAttribute(messageMarker) === "user") {
+        const copy = message.cloneNode(true);
+        for (const node of copy.querySelectorAll("button, style, template, [hidden], [aria-hidden=true], svg")) node.remove();
+        const title = Array.from(copy.textContent.trim().replace(/\s+/g, " "));
+        if (title.length) link.textContent += " · " + title.slice(0, 48).join("") + (title.length > 48 ? "…" : "");
+      }
+      nav.append(link);
+    }
+    doc.body.append(panel);
+    format.textContent += `
+      body > details[data-export-toc] {
+        position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
+        max-width: calc(100vw - 32px); border: 1px solid #94a3b866; border-radius: 12px;
+        box-shadow: 0 4px 20px #0002; background: Canvas; color: CanvasText;
+        font: 14px/1.5 system-ui, sans-serif; overflow: hidden;
+      }
+      [data-export-toc] summary { cursor: pointer; padding: 9px 14px; font-weight: 600; }
+      [data-export-toc] nav { width: 320px; max-width: 100%; max-height: 60vh; overflow: auto; }
+      [data-export-toc] a { display: block; padding: 9px 14px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+      [data-export-toc] a:is(:hover, :focus-visible) { background: #0d948824; }
+      @media print { body > details[data-export-toc] { display: none !important; } }
+    `;
+  }
+
+  async function combine(bundles, selection) {
+    const keys = selection.map(({ key }) => key);
     const doc = bundles[0].doc;
     const format = doc.createElement("style");
     format.textContent = standaloneLayout;
@@ -178,6 +220,24 @@
         ${turnSelector} { position: relative !important; inset: auto !important; }
       `;
     }
+    const selected = new Map(selection.map((turn) => [turn.key, turn]));
+    const targets = new Map();
+    for (const node of doc.querySelectorAll(turnSelector)) {
+      const turn = selected.get(node.getAttribute(marker).slice(5));
+      if (!turn) {
+        node.remove();
+        continue;
+      }
+      const { keep, rounds } = turn;
+      const messages = node.hasAttribute(messageMarker) ? [node] : [...node.querySelectorAll('[' + messageMarker + ']')];
+      if (messages.length !== keep.length) throw new Error("无法确认所选消息，未生成文件。");
+      messages.forEach((message, index) => {
+        if (!keep[index]) message.remove();
+        else if (!targets.has(rounds[index])) targets.set(rounds[index], message);
+      });
+    }
+    addContents(doc, targets, format);
+    for (const message of doc.querySelectorAll('[' + messageMarker + ']')) message.removeAttribute(messageMarker);
     doc.head.append(format);
     if (acknowledgements.size) doc.head.append(doc.createComment([...acknowledgements].join("\n")));
 
@@ -188,11 +248,11 @@
     };
   }
 
-  exporter.snapshotConversation = async function snapshotConversation({ sourceUrl, checkPage, progress }) {
+  exporter.snapshotConversation = async function snapshotConversation({ sourceUrl, checkPage, progress, options }) {
     const captured = new Map();
     const bundles = [];
     const { count, turns } = await exporter.extract({
-      checkPage, progress,
+      checkPage, progress, options,
       async visit(entries, resolveBatch, checkThread) {
         const batch = entries.filter(({ key, roles }) => captured.get(key) !== roles.join());
         if (!batch.length) return;
@@ -204,6 +264,6 @@
     if (missing.length) {
       throw new Error(`有 ${missing.length} 个对话轮次未能完整归档，未生成文件。`);
     }
-    return { count, ...await combine(bundles, turns.map(({ key }) => key)) };
+    return { count, ...await combine(bundles, turns) };
   };
 })();

@@ -3,7 +3,7 @@
 
   const exporter = globalThis.ChatGPTConversationExporter;
 
-  function showProgress() {
+  function showProgress(controller) {
     document.documentElement.querySelector(":scope > [data-chatgpt-export-status]")?.remove();
     const host = document.createElement("div");
     host.setAttribute("data-chatgpt-export-status", "");
@@ -18,11 +18,23 @@
       background: "#172033", color: "#fff", borderRadius: "8px", padding: "9px 13px",
       font: "14px/1.5 system-ui, sans-serif", boxShadow: "0 2px 12px #0004",
     });
-    shadow.append(label);
+    const cancel = document.createElement("button");
+    cancel.textContent = "取消导出";
+    Object.assign(cancel.style, {
+      pointerEvents: "auto", cursor: "pointer", border: "none", borderRadius: "6px",
+      padding: "5px 10px", marginTop: "4px", background: "#fff", color: "#172033",
+    });
+    cancel.onclick = () => {
+      controller.abort(new Error("已取消导出。"));
+      cancel.disabled = true;
+      label.textContent = "正在取消，等待当前操作结束…";
+    };
+    shadow.append(label, cancel);
     document.documentElement.append(host);
     return {
       set: (message) => { label.textContent = message; },
       finish: (message) => {
+        cancel.remove();
         label.textContent = message;
         setTimeout(() => host.remove(), 12000);
       },
@@ -43,15 +55,17 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  exporter.run = async function run(initialUrl, format = "html") {
+  exporter.run = async function run(initialUrl, format = "html", options = {}) {
     if (exporter.running) return { ok: false, message: "此页面已有导出任务正在运行。" };
     exporter.running = true;
-    const progress = showProgress();
+    const controller = new AbortController();
+    const progress = showProgress(controller);
 
     try {
       const title = document.title.replace(/^ChatGPT\s*[-–—]\s*/i, "").trim() || "ChatGPT 对话";
       const source = new URL(initialUrl);
       const checkPage = () => {
+        controller.signal.throwIfAborted();
         if (location.origin !== source.origin || location.pathname !== source.pathname) {
           throw new Error("导出期间切换了对话，请在目标对话重新导出。");
         }
@@ -62,11 +76,13 @@
       const markdown = format === "md";
       const collect = markdown ? exporter.markdownConversation : exporter.snapshotConversation;
       const result = await collect({
+        options,
         title,
         sourceUrl: source.href,
         checkPage,
         progress: (total) => progress.set(`${markdown ? "正在整理 Markdown" : "正在检查网页快照"}，已确认 ${total} 条消息…`),
       });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       checkPage();
 
       const { count, issues } = result;

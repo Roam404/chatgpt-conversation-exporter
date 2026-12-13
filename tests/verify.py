@@ -41,9 +41,9 @@ def open_fixture(browser, markup, name, assets=None):
     return page
 
 
-def export_page(page, transform=lambda archive: archive, before_capture=lambda page: None):
+def export_page(page, transform=lambda archive: archive, before_capture=lambda page: None, options=None):
     cdp = page.context.new_cdp_session(page)
-    page.evaluate("void ChatGPTConversationExporter.run(location.href).then(result => { window.exportResult = result })")
+    page.evaluate("options => { window.exportResult = null; ChatGPTConversationExporter.run(location.href, 'html', options).then(result => { window.exportResult = result }) }", options or {})
     while not (result := page.evaluate("window.exportResult")):
         page.wait_for_function("Boolean(window.resolveSnapshot || window.exportResult)")
         if page.evaluate("!!window.resolveSnapshot"):
@@ -325,8 +325,28 @@ def virtual_history(browser, temp):
     expected = [f"Visible message turn-{i}" for i in range(42)]
     lines = markdown.read_text(encoding="utf-8").splitlines()
     assert [line for line in lines if line.startswith("Visible message turn-")] == expected
+    subset = temp / "subset.html"
+    with page.expect_download() as download:
+        result = export_page(page, options={"rounds": "1, 10-11, 21", "answersOnly": True})
+        assert result["ok"] and result["count"] == 4, result
+    download.value.save_as(subset)
     page.context.set_offline(True)
+    page.goto(subset.as_uri())
+    toc = page.locator("details[data-export-toc]")
+    toc.locator("summary").click()
+    assert toc.locator("a").all_text_contents() == [f"第 {n} 轮" for n in (1, 10, 11, 21)]
+    assert page.locator("article").all_text_contents() == [expected[i] for i in (1, 19, 21, 41)]
+    assert page.locator("[data-chatgpt-snapshot-message]").count() == 0
     page.goto(path.as_uri())
+    toc.locator("summary").click()
+    assert toc.locator("a").count() == 21
+    assert toc.locator("a").nth(9).inner_text() == "第 10 轮 · Visible message turn-18"
+    toc.locator("a").nth(9).click()
+    page.wait_for_function("document.querySelector(':target')?.textContent === 'Visible message turn-18'")
+    assert not toc.evaluate("node => node.open")
+    toc.locator("summary").click()
+    page.emulate_media(media="print")
+    assert toc.is_hidden()
     assert page.locator("article").all_text_contents() == expected
     assert page.locator("article").last.is_visible()
     with pymupdf.open(stream=page.pdf(format="A4"), filetype="pdf") as pdf:
@@ -546,6 +566,42 @@ def markdown_content(browser, temp):
     page.close()
     print("Markdown retains code, equations, tables, nested lists, and safe image references.", flush=True)
 
+def selection(browser, temp):
+    markup = "<main>" + "".join(
+        f'<article data-testid="conversation-turn-{i}">'
+        f'<div data-message-author-role="user">Question{i}</div>'
+        f'<div data-message-author-role="assistant">Answer{i}</div></article>'
+        for i in range(1, 5)
+    ) + "</main>"
+    page = open_fixture(browser, markup, "selection")
+    options = {"rounds": "3-4，1,3", "answersOnly": True}
+    for fmt in ["md", "html"]:
+        with page.expect_download() as download:
+            result = export_page(page, options=options) if fmt == "html" else page.evaluate(
+                "opts => ChatGPTConversationExporter.run(location.href, 'md', opts)", options)
+            assert result["ok"] and result["count"] == 3, result
+        path = temp / ("selection." + fmt)
+        download.value.save_as(path)
+        text = path.read_text(encoding="utf8")
+        assert "Question" not in text and re.findall(r"Answer[0-9]", text) == ["Answer1", "Answer3", "Answer4"]
+    for invalid in ["4-2", "5"]:
+        result = page.evaluate("rounds => ChatGPTConversationExporter.run(location.href, 'md', {rounds})", invalid)
+        assert not result["ok"], result
+    result = page.evaluate("""async () => {
+        const original = Element.prototype.attachShadow;
+        let panel;
+        Element.prototype.attachShadow = function(opts) { return panel = original.call(this, opts); };
+        const task = ChatGPTConversationExporter.run(location.href, 'md');
+        Element.prototype.attachShadow = original;
+        panel.querySelector('button').click();
+        return await task;
+    }""")
+    assert not result["ok"] and "取消" in result["message"], result
+    assert not page.evaluate("ChatGPTConversationExporter.running")
+    page.close()
+    print("Selection, range validation and cancellation passed.", flush=True)
+
+
 def errors(browser):
     turns = legacy_turn(1, "user", "First") + legacy_turn(3, "assistant", "Last")
     page = open_fixture(browser, "<main>" + turns + "</main>", "missing-turn")
@@ -585,6 +641,7 @@ if __name__ == "__main__":
     DRAFTS.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=DRAFTS) as directory, sync_playwright() as playwright:
         browser = playwright.chromium.launch(**launch_options)
+        selection(browser, Path(directory))
         archive_contents(browser, Path(directory))
         font_resources(browser, Path(directory))
         virtual_history(browser, Path(directory))
