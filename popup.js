@@ -41,3 +41,40 @@ async function run(format) {
 
 htmlButton.addEventListener("click", () => run("html"));
 markdownButton.addEventListener("click", () => run("md"));
+
+const current = chrome.runtime.getManifest().version;
+const checkButton = document.querySelector("#check");
+const update = document.querySelector("#update");
+document.querySelector("#version").textContent = "v" + current;
+
+function isNewer(version) {
+  const local = current.split(".").map(Number);
+  const remote = version.split(".").map(Number);
+  const index = remote.findIndex((part, i) => part !== local[i]);
+  return index >= 0 && remote[index] > local[index];
+}
+
+async function refreshUpdate(force) {
+  checkButton.disabled = true;
+  try {
+    const release = await chrome.runtime.sendMessage({ type: "check-update", force });
+    update.replaceChildren();
+    if (release.version && isNewer(release.version)) {
+      const link = document.createElement("a");
+      link.href = release.url;
+      link.rel = "noreferrer";
+      link.textContent = "下载 v" + release.version + " ZIP";
+      update.append(link, document.createElement("br"), "解压覆盖原扩展目录，再重新加载扩展。");
+    } else if (force && !release.failed) {
+      update.textContent = "已是最新版本。";
+    }
+    if (force && release.failed) update.append(" 检查失败，" + (release.reason || "请稍后重试") + "。");
+  } catch {
+    if (force) update.textContent = "检查失败，请重新加载扩展后重试。";
+  } finally {
+    checkButton.disabled = false;
+  }
+}
+
+checkButton.addEventListener("click", () => refreshUpdate(true));
+refreshUpdate(false);

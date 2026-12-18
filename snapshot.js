@@ -4,6 +4,7 @@
   const exporter = globalThis.ChatGPTConversationExporter ||= {};
   const marker = "data-chatgpt-snapshot";
   const stateMarker = "data-chatgpt-snapshot-state";
+  const threadMarker = "data-chatgpt-snapshot-thread";
   const messageMarker = "data-chatgpt-snapshot-message";
   const turnSelector = '[' + marker + '^="turn:"]';
   const standaloneLayout = `
@@ -56,6 +57,7 @@
       }
     }
 
+    mark(slots[0].threadRoot, threadMarker, "");
     for (const { element, sources } of slots) {
       for (const { node, role } of sources) mark(node, messageMarker, role);
       visit(element);
@@ -182,7 +184,7 @@
     `;
   }
 
-  async function combine(bundles, selection) {
+  async function combine(bundles, selection, filtered) {
     const keys = selection.map(({ key }) => key);
     const doc = bundles[0].doc;
     const format = doc.createElement("style");
@@ -200,11 +202,19 @@
       let parent;
       for (const { doc: batch } of bundles) {
         const nodes = [...batch.querySelectorAll(turnSelector)];
-        if (!nodes.length || nodes.some((node) => node.parentElement !== nodes[0].parentElement)) {
-          throw new Error("网页在滚动中采用了不同的消息容器，无法确认离线快照的顺序。");
+        const root = batch.querySelector("[" + threadMarker + "]");
+        if (!root || !nodes.length || nodes.some(node => !root.contains(node))) {
+          throw new Error("无法确认网页快照中的对话区域，未生成文件。");
         }
-        parent ||= nodes[0].parentElement;
-        for (const node of nodes) turns.set(node.getAttribute(marker).slice(5), node);
+        parent ||= root;
+        for (const node of nodes) {
+          const path = [];
+          for (let wrapper = node.parentElement; wrapper !== root; wrapper = wrapper.parentElement) {
+            if (wrapper.getAttribute(marker) !== "path") throw new Error("消息容器结构异常，未生成文件。");
+            path.push(wrapper);
+          }
+          turns.set(node.getAttribute(marker).slice(5), { node, path: path.reverse() });
+        }
         for (const style of batch.head.querySelectorAll("style")) {
           if (styles.has(style.textContent)) continue;
           styles.add(style.textContent);
@@ -212,9 +222,29 @@
         }
       }
       if (keys.some((key) => !turns.has(key))) throw new Error("仍有历史轮次未取得网页快照，未生成文件。");
-      // Move the original parsed nodes so declarative shadow templates remain intact.
-      for (const node of doc.querySelectorAll(turnSelector)) node.remove();
-      for (const key of keys) parent.append(turns.get(key));
+      // Keep each batch's nested layout, even when the first batch has just one message.
+      // Only share a wrapper between consecutive turns from the same source group.
+      for (const child of [...parent.children]) {
+        if (child.hasAttribute(marker)) child.remove();
+      }
+      let previous = [];
+      let containers = [];
+      for (const key of keys) {
+        const { node, path } = turns.get(key);
+        let depth = 0;
+        while (depth < path.length && previous[depth] === path[depth]) depth++;
+        containers.length = depth;
+        let container = containers.at(-1) || parent;
+        for (const wrapper of path.slice(depth)) {
+          const copy = wrapper.cloneNode(false);
+          if (copy.id && doc.getElementById(copy.id)) copy.removeAttribute("id");
+          container.append(copy);
+          containers.push(copy);
+          container = copy;
+        }
+        container.append(node);
+        previous = path;
+      }
       format.textContent += `
         [${marker}="path"] { display: block !important; }
         ${turnSelector} { position: relative !important; inset: auto !important; }
@@ -235,6 +265,31 @@
         if (!keep[index]) message.remove();
         else if (!targets.has(rounds[index])) targets.set(rounds[index], message);
       });
+    }
+    if (filtered) {
+      // Drop empty branches left by single-batch filtering. Reset only layout
+      // wrappers and turn boxes, leaving the actual response content intact.
+      const root = doc.querySelector("[" + threadMarker + "]");
+      const path = '[' + marker + '="path"]';
+      for (const wrapper of root.querySelectorAll(path)) {
+        if (!wrapper.querySelector(turnSelector)) wrapper.remove();
+      }
+      format.textContent += `
+        html[${marker}="active"] ${path} {
+          display: block !important; padding-block: 0 !important; margin-block: 0 !important;
+          block-size: auto !important; min-block-size: 0 !important;
+        }
+        html[${marker}="active"] ${turnSelector} {
+          position: relative !important; inset: auto !important; transform: none !important;
+          height: auto !important; min-height: 0 !important; max-height: none !important;
+          margin-block: 8px !important; content-visibility: visible !important;
+        }
+      `;
+    }
+    doc.querySelector("[" + threadMarker + "]")?.removeAttribute(threadMarker);
+    const actual = [...doc.querySelectorAll(turnSelector)];
+    if (actual.length !== keys.length || actual.some((node, i) => node.getAttribute(marker) !== "turn:" + keys[i])) {
+      throw new Error("合并后的消息数量或顺序与原对话不符，未生成文件。");
     }
     addContents(doc, targets, format);
     for (const message of doc.querySelectorAll('[' + messageMarker + ']')) message.removeAttribute(messageMarker);
@@ -264,6 +319,6 @@
     if (missing.length) {
       throw new Error(`有 ${missing.length} 个对话轮次未能完整归档，未生成文件。`);
     }
-    return { count, ...await combine(bundles, turns) };
+    return { count, ...await combine(bundles, turns, options?.answersOnly || options?.rounds?.trim()) };
   };
 })();

@@ -318,7 +318,7 @@
       const keys = new Set(entries.map(({ key }) => key));
       const mounted = readSlots(thread).filter(({ key }) => keys.has(key));
       if (mounted.length !== entries.length) return null;
-      const batch = mounted.map((slot) => ({ ...slot, sources: readReadyMessages(slot, thread) }));
+      const batch = mounted.map((slot) => ({ ...slot, threadRoot: thread.root, sources: readReadyMessages(slot, thread) }));
       return batch.every(({ key, sources }, index) => key === entries[index].key &&
         sources.map(({ role }) => role).join() === entries[index].roles.join()) ? batch : null;
     }

@@ -259,7 +259,15 @@ def virtual_history(browser, temp):
           message.textContent = "Visible message " + key;
           node.append(message);
           node.style.top = i * height + "px";
-          stack.append(node);
+          // A viewport can span several groups and different wrapper depths.
+          if ((first + i) % 3 === 0) {
+            stack.append(node);
+          } else {
+            const group = document.createElement("section");
+            group.className = "turn-group";
+            group.append(node);
+            stack.append(group);
+          }
         }
         if (!requested && scroller.scrollTop <= scroller.clientHeight - scroller.scrollHeight + 1) {
           requested = true;
@@ -332,6 +340,7 @@ def virtual_history(browser, temp):
     download.value.save_as(subset)
     page.context.set_offline(True)
     page.goto(subset.as_uri())
+    assert page.locator("article").evaluate_all("(nodes) => nodes.every(n => n.offsetHeight < 60)")
     toc = page.locator("details[data-export-toc]")
     toc.locator("summary").click()
     assert toc.locator("a").all_text_contents() == [f"第 {n} 轮" for n in (1, 10, 11, 21)]
@@ -347,6 +356,7 @@ def virtual_history(browser, temp):
     toc.locator("summary").click()
     page.emulate_media(media="print")
     assert toc.is_hidden()
+    assert page.locator("section.turn-group > article").count() == 28
     assert page.locator("article").all_text_contents() == expected
     assert page.locator("article").last.is_visible()
     with pymupdf.open(stream=page.pdf(format="A4"), filetype="pdf") as pdf:
@@ -479,6 +489,55 @@ def lazy_image(browser, temp):
     print("Off-screen lazy images are embedded and the original loading attribute is restored.", flush=True)
 
 
+def update_checks(browser):
+    page = browser.new_page()
+    page.add_init_script("""window.calls = 0;
+        window.cache = {};
+        window.chrome = window.chrome || {};
+        const event = {addListener() {}};
+        Object.assign(chrome, {
+          alarms: {onAlarm: event},
+          storage: {local: {get: async () => cache, set: async value => Object.assign(cache, value)}},
+          runtime: {onInstalled: event, onStartup: event, onMessage: event,
+                    getManifest: () => ({version:"1.2.1"}),
+                    sendMessage: async ({force}) => force ? checkUpdates(true) : {failed:true}}
+        });
+        window.fetch = async endpoint => {
+          calls++;
+          if (endpoint.startsWith("https://raw.githubusercontent.com/")) {
+            if (calls === 1) return {ok:true, json:async () => ({version:"1.10.0"})};
+            throw new TypeError();
+          }
+          const name = "chatgpt-conversation-exporter-1.10.0.zip";
+          const url = "https://github.com/Roam404/chatgpt-conversation-exporter/releases/download/v1.10.0/" + name;
+          return {ok:true, json: async () => ({tag_name:"v1.10.0",
+            assets:[{name, browser_download_url: calls === 3 ? url : "https://example.org/invalid"}]})};
+        };""")
+    page.goto((ROOT / "popup.html").as_uri())
+    assert not page.inner_text("#update")
+    page.add_script_tag(path=ROOT / "background.js")
+    page.click("#check")
+    link = page.locator("#update a")
+    assert link.get_attribute("href", timeout=3000).endswith("/chatgpt-conversation-exporter-1.10.0.zip")
+    assert page.evaluate("checkUpdates().then(() => calls)") == 1
+    page.click("#check")
+    assert page.evaluate("calls") == 3 and "检查失败" not in page.inner_text("#update")
+    page.click("#check")
+    assert "发布附件异常" in page.inner_text("#update")
+    assert page.evaluate("checkUpdates().then(() => calls)") == 5
+    assert page.evaluate("cache.release.checked -= 901000; checkUpdates().then(() => calls)") == 7
+    page.evaluate("window.fetch = async () => new Response(null,{status:429}); void 0")
+    page.click("#check")
+    assert "限流" in page.inner_text("#update")
+    assert link.get_attribute("href").startswith("https://github.com/Roam404/")
+    assert not page.evaluate("isNewer('1.2.1') || isNewer('1.1.9')")
+    page.evaluate("window.fetch = async () => { throw new Error() }; void 0")
+    page.click("#check")
+    assert "检查失败" in page.inner_text("#update")
+    page.close()
+    print("Update checks, caching, version ordering and failure handling passed.", flush=True)
+
+
 def archive_source(browser):
     page = browser.new_page()
     page.add_script_tag(content="""const probe = {captures: 0, afterUrl: null};
@@ -489,7 +548,9 @@ def archive_source(browser):
         if (probe.afterUrl) probe.activeUrl = probe.afterUrl;
         callback(new Blob(["MHTML"]));
       }},
-      runtime: {onMessage: {addListener(listener) { probe.listener = listener; }}}
+      alarms: {onAlarm: {addListener() {}}},
+      runtime: {onInstalled: {addListener() {}}, onStartup: {addListener() {}},
+                onMessage: {addListener(listener) { probe.listener = listener; }}}
     }});""")
     page.add_script_tag(path=ROOT / "background.js")
     result = page.evaluate("""async () => {
@@ -566,6 +627,30 @@ def markdown_content(browser, temp):
     page.close()
     print("Markdown retains code, equations, tables, nested lists, and safe image references.", flush=True)
 
+def compact_selection(browser, temp):
+    markup = "<main>" + "".join(
+        '<section style="padding-top:35px"><article style="min-height:80px" '
+        f'data-testid="conversation-turn-{i}"><div data-message-author-role="user">Q{i}</div>'
+        f'<div data-message-author-role="assistant">A{i}</div></article></section>'
+        for i in range(1, 5)
+    ) + "</main>"
+    page = open_fixture(browser, markup, "compact")
+    with page.expect_download() as download:
+        result = export_page(page, options={"rounds": "1,4"})
+        assert result["ok"] and result["count"] == 4, result
+    path = temp / "compact.html"
+    download.value.save_as(path)
+    page.goto(path.as_uri())
+    for medium in ("screen", "print"):
+        page.emulate_media(media=medium)
+        gap = page.locator("[data-message-author-role]").evaluate_all(
+            "(nodes) => nodes[2].getBoundingClientRect().top - nodes[1].getBoundingClientRect().bottom")
+        print(medium, "gap", gap, flush=True)
+        assert 0 <= gap <= 32, gap
+        assert page.locator("main section").count() == 2
+    page.close()
+
+
 def selection(browser, temp):
     markup = "<main>" + "".join(
         f'<article data-testid="conversation-turn-{i}">'
@@ -641,6 +726,8 @@ if __name__ == "__main__":
     DRAFTS.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=DRAFTS) as directory, sync_playwright() as playwright:
         browser = playwright.chromium.launch(**launch_options)
+        update_checks(browser)
+        compact_selection(browser, Path(directory))
         selection(browser, Path(directory))
         archive_contents(browser, Path(directory))
         font_resources(browser, Path(directory))

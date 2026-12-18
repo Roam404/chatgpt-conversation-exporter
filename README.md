@@ -17,7 +17,7 @@ ChatGPT Conversation Exporter 是一款独立的 Chrome 和 Edge 扩展，可将
 1. 下载并解压项目源码。
 2. 打开 `chrome://extensions/` 或 `edge://extensions/`，启用「开发者模式」。
 3. 选择「加载已解压的扩展程序」，选中包含 `manifest.json` 的目录。
-4. 更新时在扩展管理页点击「重新加载」，然后刷新 ChatGPT 对话页。
+4. 扩展每天自动检查一次 GitHub 正式版，也可点击「检查更新」。有新版时点击下载 ZIP，解压覆盖原扩展目录，在扩展管理页点击「重新加载」，再刷新 ChatGPT 对话页。
 
 ### 使用
 
@@ -50,7 +50,7 @@ ChatGPT Conversation Exporter is an independent Chrome and Edge extension that s
 1. Download and extract the project source.
 2. Open `chrome://extensions/` or `edge://extensions/` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the folder containing `manifest.json`.
-4. After an update, reload the extension and refresh the ChatGPT tab.
+4. The extension checks GitHub Releases daily. Click **检查更新** to check manually. When a newer version is available, download the ZIP, extract it over the existing extension folder, reload the extension and refresh the ChatGPT tab.
 
 ### Use
 
@@ -70,9 +70,9 @@ Open a ChatGPT conversation, wait for the reply to finish, and click the extensi
 
 ## Permissions and privacy · 权限与隐私
 
-Processing and file generation happen locally. The extension can request font files referenced by the page to fill gaps in the browser archive. `activeTab` and `scripting` give access to the current tab when the extension is used. `pageCapture` reads the browser's archive of that tab. Export files can contain private conversation data.
+Update checks use `alarms` for scheduling and `storage` for local caching. They request public release metadata from GitHub without sending conversation content or the active tab URL. Processing and file generation happen locally. The extension can request font files referenced by the page to fill gaps in the browser archive. `activeTab` and `scripting` give access to the current tab when the extension is used. `pageCapture` reads the browser's archive of that tab. Export files can contain private conversation data.
 
-处理和文件生成在本机进行。网页归档漏存字体时，扩展可能请求页面引用的字体文件。`activeTab` 和 `scripting` 用于在点击扩展后访问当前标签页，`pageCapture` 用于读取该页的浏览器归档。导出的文件可能包含个人对话内容。
+更新检查使用 `alarms` 定时调度，用 `storage` 在本地缓存结果。检查时仅向 GitHub 请求公开版本信息，不发送对话内容或当前标签页网址。处理和文件生成在本机进行。网页归档漏存字体时，扩展可能请求页面引用的字体文件。`activeTab` 和 `scripting` 用于在点击扩展后访问当前标签页，`pageCapture` 用于读取该页的浏览器归档。导出的文件可能包含个人对话内容。
 
 ## Tests · 测试
 
