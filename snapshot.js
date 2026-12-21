@@ -184,6 +184,19 @@
     `;
   }
 
+  // Virtual lists offset each mounted batch by the height of earlier turns.
+  // Once batches are in document order, keep only normal spacing between groups.
+  function normalizeOffsets(doc) {
+    for (const wrapper of doc.querySelectorAll('[data-chatgpt-snapshot="path"]')) {
+      for (const property of ["margin-top", "margin-bottom", "margin-block-start", "margin-block-end"]) {
+        const value = wrapper.style.getPropertyValue(property);
+        if (value.endsWith("px") && Math.abs(parseFloat(value)) > 48) {
+          wrapper.style.setProperty(property, "12px", "important");
+        }
+      }
+    }
+  }
+
   async function combine(bundles, selection, filtered) {
     const keys = selection.map(({ key }) => key);
     const doc = bundles[0].doc;
@@ -266,6 +279,7 @@
         else if (!targets.has(rounds[index])) targets.set(rounds[index], message);
       });
     }
+    normalizeOffsets(doc);
     if (filtered) {
       // Drop empty branches left by single-batch filtering. Reset only layout
       // wrappers and turn boxes, leaving the actual response content intact.
