@@ -265,6 +265,10 @@ def virtual_history(browser, temp):
           } else {
             const group = document.createElement("section");
             group.className = "turn-group";
+            group.style.marginTop = (first + i) * height + "px";
+            group.style.position = "absolute";
+            group.style.top = -(first + i) * height + "px";
+            group.style.width = "100%";
             group.append(node);
             stack.append(group);
           }
@@ -357,6 +361,8 @@ def virtual_history(browser, temp):
     page.emulate_media(media="print")
     assert toc.is_hidden()
     assert page.locator("section.turn-group > article").count() == 28
+    assert page.locator("section.turn-group").evaluate_all(
+        "(groups) => groups.every(g => parseFloat(getComputedStyle(g).marginTop) <= 48)")
     assert page.locator("article").all_text_contents() == expected
     assert page.locator("article").last.is_visible()
     with pymupdf.open(stream=page.pdf(format="A4"), filetype="pdf") as pdf:
