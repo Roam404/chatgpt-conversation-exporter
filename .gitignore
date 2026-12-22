@@ -36,3 +36,8 @@ node_modules/
 .cache/
 .DS_Store
 Thumbs.db
+
+# Local regression suite and uv environment
+/tests/
+/pyproject.toml
+/uv.lock

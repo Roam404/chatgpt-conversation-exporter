@@ -71,12 +71,13 @@
         }
       };
       checkPage();
-      progress.set("正在检查历史消息…");
+      progress.set(format === "md" ? "正在读取对话数据…" : "正在检查历史消息…");
 
       const markdown = format === "md";
       const collect = markdown ? exporter.markdownConversation : exporter.snapshotConversation;
       const result = await collect({
         options,
+        signal: controller.signal,
         title,
         sourceUrl: source.href,
         checkPage,
