@@ -4,6 +4,39 @@ const htmlButton = document.querySelector("#export");
 const markdownButton = document.querySelector("#export-markdown");
 const status = document.querySelector("#status");
 
+// Inspect only the current conversation in an already mounted router or query provider.
+function cachedConversations() {
+  const id = location.pathname.match(/\/c\/([a-zA-Z0-9-]+)\/?$/)?.[1];
+  if (!id) return [];
+  const matches = new Set();
+  function collect(entry) {
+    for (const data of [entry, entry?.conversation, entry?.data, entry?.data?.conversation]) {
+      if (data?.conversation_id === id && data.mapping) matches.add(data);
+    }
+  }
+  for (const entry of Object.values(window.__reactRouterContext?.state?.loaderData || {})) collect(entry);
+
+  // A router snapshot can hold just the initial window. Inspect providers below
+  // main as well, without stopping at the first matching cache entry.
+  const visited = new Set();
+  for (const selector of ["main [data-message-id]", "[data-turn-key]", "[data-content-search-unit-key]", "main"]) {
+    const root = document.querySelector(selector);
+    if (!root) continue;
+    const key = Object.keys(root).find(name => name.startsWith("__reactFiber$"));
+    for (let fiber = root[key]; fiber && !visited.has(fiber); fiber = fiber.return) {
+      visited.add(fiber);
+      const props = fiber.memoizedProps;
+      collect(props);
+      collect(props?.value);
+      const client = props?.value;
+      if (typeof client?.getQueryCache === "function") {
+        for (const query of client.getQueryCache().getAll()) collect(query.state?.data);
+      }
+    }
+  }
+  return [...matches];
+}
+
 async function run(format) {
   const rounds = document.querySelector("#rounds");
   const answers = document.querySelector("#answers");
@@ -23,6 +56,12 @@ async function run(format) {
       ? ["extract.js", "markdown.js", "export.js"]
       : ["extract.js", "scope.js", "print-theme.js", "fonts.js", "archive.js", "snapshot.js", "export.js"];
     await chrome.scripting.executeScript({ target, files });
+    if (format === "md") {
+      status.textContent = "正在读取对话数据…";
+      const cached = await chrome.scripting.executeScript({ target, world: "MAIN", func: cachedConversations })
+        .catch(() => []);
+      options.conversations = cached[0]?.result ?? [];
+    }
     const [{ result }] = await chrome.scripting.executeScript({
       target,
       func: (url, format, options) => globalThis.ChatGPTConversationExporter.run(url, format, options),

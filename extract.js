@@ -273,6 +273,18 @@
     return { count, turns };
   }
 
+  exporter.selectMessages = selectMessages;
+  exporter.parseRanges = parseRanges;
+  exporter.mountedMessages = () => {
+    const thread = findThread();
+    if (!thread) return [];
+    if (isStreaming(thread.root)) throw new Error("回复仍在生成，请稍后导出。");
+    return readSlots(thread).flatMap(slot => readMessages(slot, thread).map(({ node, role }) => ({
+      node, role, index: slot.index, id: node.getAttribute("data-message-id") || node.getAttribute("data-chatgpt-selection-message-id") ||
+        node.closest("[data-message-id]")?.getAttribute("data-message-id"),
+    })));
+  };
+
   exporter.extract = async function extract({ checkPage, progress, visit, options = {} }) {
     const ranges = parseRanges(options.rounds);
     let lastProgress = performance.now();
